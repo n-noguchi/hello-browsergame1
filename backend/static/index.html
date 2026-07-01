@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>残響の地下迷宮 — Echoes of the Abyss</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <header id="topbar">
+    <div class="title">🕳️ 残響の地下迷宮</div>
+    <div id="userbox" class="userbox hidden">
+      <span id="username"></span>
+      <a href="/logout" class="btn small">ログアウト</a>
+    </div>
+  </header>
+
+  <main id="app">
+    <!-- ローディング -->
+    <section id="screen-loading" class="screen">
+      <p>読み込み中…</p>
+    </section>
+
+    <!-- 未ログイン -->
+    <section id="screen-login" class="screen hidden">
+      <div class="card">
+        <h1>残響の地下迷宮</h1>
+        <p class="lead">地底の「根源の鐘」を沈黙させよ。<br />最大4人の潜り手で、深層を目指す協力ローグライク。</p>
+        <a class="btn primary big" href="/login">Keycloak でログイン</a>
+        <p class="hint">テストアカウント: testuser / password ・ alice / alicepass ・ bob / bobpass</p>
+        <p id="auth-error" class="error hidden"></p>
+      </div>
+    </section>
+
+    <!-- ロビー -->
+    <section id="screen-lobby" class="screen hidden">
+      <div class="lobby-grid">
+        <div class="card">
+          <h2>潜り手</h2>
+          <div id="char-panel"></div>
+        </div>
+        <div class="card">
+          <h2>遠征を始める</h2>
+          <button id="btn-create" class="btn primary">新しい部屋を作る</button>
+          <div class="row">
+            <input id="join-code" maxlength="4" placeholder="部屋コード" />
+            <button id="btn-join" class="btn">参加</button>
+          </div>
+          <h3>公開中の部屋</h3>
+          <ul id="room-list" class="room-list"><li>なし</li></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ルーム待機 -->
+    <section id="screen-room" class="screen hidden">
+      <div class="card">
+        <h2>部屋 <span id="room-code-display"></span></h2>
+        <p>参加者（ホストが開始できます）:</p>
+        <ul id="room-members" class="members"></ul>
+        <div class="row">
+          <button id="btn-start" class="btn primary">遠征を開始する</button>
+          <button id="btn-leave" class="btn">部屋を出る</button>
+        </div>
+        <p id="room-hint" class="hint">この部屋コードを仲間に共有してください。</p>
+      </div>
+    </section>
+
+    <!-- ゲーム -->
+    <section id="screen-game" class="screen hidden">
+      <div class="game-layout">
+        <div class="game-main">
+          <div class="game-head">
+            <span id="floor-label"></span>
+            <span id="turn-label"></span>
+          </div>
+          <canvas id="board" width="896" height="616"></canvas>
+          <div id="log" class="log"></div>
+        </div>
+        <aside class="side">
+          <div id="players-panel" class="panel"></div>
+          <div id="equip-panel" class="panel"></div>
+          <div id="inv-panel" class="panel"></div>
+          <div class="panel help">
+            <b>操作</b>
+            <ul>
+              <li>移動: 矢印 / WASD</li>
+              <li>攻撃: Shift+方向 or A/D+W/S（攻撃モード）</li>
+              <li>F: 攻撃/移動 切替</li>
+              <li>Q: 回復薬</li>
+              <li>E: 足元を拾う</li>
+              <li>1〜9: 所持品を装備</li>
+              <li>R: 下降点で次階層</li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

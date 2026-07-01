@@ -1,0 +1,178 @@
+/* 残響の地下迷宮 — スタイル */
+
+:root {
+  --bg: #0f1014;
+  --bg2: #171a21;
+  --panel: #1d212b;
+  --panel2: #242935;
+  --border: #2e3445;
+  --text: #e5e9f0;
+  --muted: #8b93a7;
+  --accent: #7aa2f7;
+  --good: #9ece6a;
+  --bad: #f7768e;
+  --warn: #e0af68;
+  --rarity-common: #c0caf5;
+  --rarity-rare: #7aa2f7;
+  --rarity-epic: #bb9af7;
+  --rarity-legendary: #e0af68;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", "Hiragino Sans", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+h1, h2, h3 { margin: 0 0 .5em; }
+.hidden { display: none !important; }
+
+/* ヘッダ */
+#topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 18px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+}
+.title { font-weight: 700; font-size: 16px; }
+.userbox { display: flex; gap: 10px; align-items: center; }
+
+/* ボタン */
+.btn {
+  display: inline-block;
+  padding: 8px 14px;
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  text-decoration: none;
+  font-size: 14px;
+}
+.btn:hover { background: #2c3344; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #0f1014; font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.1); }
+.btn.big { font-size: 16px; padding: 12px 22px; }
+.btn.small { padding: 4px 10px; font-size: 12px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  text-transform: uppercase;
+}
+
+/* 画面 */
+main#app { padding: 20px; max-width: 1200px; margin: 0 auto; }
+.screen { animation: fade .2s ease; }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px;
+  margin-bottom: 16px;
+}
+.lead { color: var(--muted); line-height: 1.7; }
+.hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+.error { color: var(--bad); }
+
+.row { display: flex; gap: 8px; margin: 12px 0; align-items: center; }
+
+.lobby-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 760px) { .lobby-grid { grid-template-columns: 1fr; } }
+
+.room-list, .members { list-style: none; padding: 0; margin: 8px 0; }
+.room-list li, .members li {
+  padding: 8px 10px; background: var(--panel2); border-radius: 6px; margin-bottom: 6px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+
+/* ゲーム画面 */
+.game-layout { display: grid; grid-template-columns: 1fr 320px; gap: 14px; }
+@media (max-width: 980px) { .game-layout { grid-template-columns: 1fr; } }
+
+.game-main { display: flex; flex-direction: column; gap: 10px; }
+.game-head { display: flex; gap: 16px; color: var(--muted); font-size: 13px; }
+
+#board {
+  background: #050608;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.log {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  height: 130px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.log .l { margin: 2px 0; }
+.log .l.attack { color: var(--warn); }
+.log .l.enemy { color: var(--bad); }
+.log .l.good { color: var(--good); }
+.log .l.bad { color: var(--bad); }
+.log .l.drop { color: var(--rarity-epic); }
+.log .l.levelup { color: var(--rarity-legendary); font-weight: 600; }
+.log .l.info { color: var(--muted); }
+.log .l.fail { color: var(--bad); font-weight: 700; }
+
+.side { display: flex; flex-direction: column; gap: 12px; }
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 13px;
+}
+.panel h3 { margin-bottom: 8px; font-size: 13px; color: var(--accent); }
+.panel.help ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+
+.stat-row { display: flex; justify-content: space-between; padding: 2px 0; }
+.bar { background: var(--bg); border-radius: 4px; height: 10px; overflow: hidden; margin: 4px 0 8px; }
+.bar > div { height: 100%; background: var(--bad); transition: width .2s; }
+
+.player-card { padding: 8px; background: var(--panel2); border-radius: 6px; margin-bottom: 6px; border-left: 3px solid var(--muted); }
+.player-card.me { border-left-color: var(--good); }
+.player-card.downed { opacity: .5; }
+
+.item {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 6px 8px; background: var(--panel2); border-radius: 6px; margin-bottom: 4px;
+  cursor: pointer;
+}
+.item:hover { background: #2c3344; }
+.item .rarity-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+.r-common { color: var(--rarity-common); }
+.r-rare { color: var(--rarity-rare); }
+.r-epic { color: var(--rarity-epic); }
+.r-legendary { color: var(--rarity-legendary); }
+.dot-common { background: var(--rarity-common); }
+.dot-rare { background: var(--rarity-rare); }
+.dot-epic { background: var(--rarity-epic); }
+.dot-legendary { background: var(--rarity-legendary); }
+
+/* トースト */
+.toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  background: var(--panel2); border: 1px solid var(--border);
+  padding: 10px 18px; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.5);
+}

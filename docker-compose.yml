@@ -1,0 +1,53 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: echo-keycloak
+    command:
+      - start-dev
+      - --import-realm
+    environment:
+      # 管理者アカウント（管理コンソール http://localhost:8080/admin）
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      # 学習用途のため HTTP を許可（本番では HTTPS を使用）
+      KC_HTTP_ENABLED: "true"
+      # issuer / エンドポイントURL を localhost に固定
+      KC_HOSTNAME: localhost
+      KC_HOSTNAME_PORT: 8080
+      KC_HOSTNAME_STRICT: "false"
+      # 学習用途の軽量ストレージ（本番では PostgreSQL 等を推奨）
+      KC_DB: dev-file
+    ports:
+      - "8080:8080"
+    volumes:
+      # レルム・クライアント・ユーザーを起動時に自動インポート
+      - ./keycloak/import:/opt/keycloak/data/import
+
+  backend:
+    build: ./backend
+    container_name: echo-backend
+    environment:
+      # ブラウザから見た Keycloak URL（リダイレクト先）
+      KEYCLOAK_URL: http://localhost:8080
+      # バックエンドコンテナから見た Keycloak URL（トークン交換/userinfo 用）
+      # extra_hosts で host.docker.internal をホストゲートウェイに解決させる
+      KEYCLOAK_INTERNAL_URL: http://host.docker.internal:8080
+      KEYCLOAK_REALM: game
+      KEYCLOAK_CLIENT_ID: game-client
+      KEYCLOAK_CLIENT_SECRET: game-client-secret
+      CLIENT_BASE_URL: http://localhost:8000
+      SESSION_SECRET: dev-session-secret-please-change
+      DATABASE_URL: sqlite:///./data/game.db
+    ports:
+      - "8000:8000"
+    volumes:
+      # 開発時のホットリロード（ソースと静的リソースをマウント）
+      - ./backend/app:/app/app
+      - ./backend/static:/app/static
+      # SQLite 永続化
+      - ./backend/data:/app/data
+    extra_hosts:
+      # コンテナからホストの localhost:8080(Keycloak) へ到達させる
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - keycloak
