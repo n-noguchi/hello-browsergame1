@@ -62,11 +62,20 @@ const ENEMY_IMG = {
   "残響術師": "echo_mage",
 };
 
-function drawSprite(ctx, key, x, y, alpha = 1) {
+function drawSprite(ctx, key, x, y, alpha = 1, facing = "down") {
   const img = IMG[key];
   if (img && img.complete && img.naturalWidth > 0) {
     ctx.globalAlpha = alpha;
-    ctx.drawImage(img, x * TS, y * TS, TS, TS);
+    if (facing === "left") {
+      // 左向きは水平反転して描画
+      ctx.save();
+      ctx.translate((x + 1) * TS, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, y * TS, TS, TS);
+      ctx.restore();
+    } else {
+      ctx.drawImage(img, x * TS, y * TS, TS, TS);
+    }
     ctx.globalAlpha = 1;
     return true;
   }
@@ -119,25 +128,30 @@ function drawTile(ctx, x, y, t) {
     ctx.fillRect(px, py, TS, TS);
     return;
   }
+  // +10 は「踏破済みだが視界外」→ 薄く描画
+  const dim = t >= 10;
+  const tt = dim ? t - 10 : t;
+  ctx.globalAlpha = dim ? 0.35 : 1.0;
   ctx.fillStyle = C_FLOOR;
   ctx.fillRect(px, py, TS, TS);
   ctx.fillStyle = C_FLOOR_EDGE;
   ctx.fillRect(px + TS / 2 - 1, py + TS / 2 - 1, 2, 2);
 
-  if (t === 0) {
+  if (tt === 0) {
     ctx.fillStyle = C_WALL;
     ctx.fillRect(px, py, TS, TS);
     ctx.fillStyle = "#353c4a";
     ctx.fillRect(px, py, TS, 2);
-  } else if (t === 2) {
+  } else if (tt === 2) {
     ctx.fillStyle = C_STAIRS;
     ctx.fillRect(px, py, TS, TS);
     drawChar(ctx, x, y, ">", "#cdb4ff");
-  } else if (t === 3) {
+  } else if (tt === 3) {
     ctx.fillStyle = C_CHEST;
     ctx.fillRect(px, py, TS, TS);
     drawChar(ctx, x, y, "□", "#ffe08a");
   }
+  ctx.globalAlpha = 1.0;
 }
 
 function drawChar(ctx, x, y, ch, color) {
@@ -148,7 +162,7 @@ function drawChar(ctx, x, y, ch, color) {
 function drawPlayer(ctx, p, isMe) {
   const key = isMe ? "player_self" : "player_ally";
   const alpha = p.downed ? 0.4 : 1;
-  if (!drawSprite(ctx, key, p.x, p.y, alpha)) {
+  if (!drawSprite(ctx, key, p.x, p.y, alpha, p.facing)) {
     // フォールバック: 文字
     drawChar(ctx, p.x, p.y, "@", p.downed ? "#555" : (isMe ? C_ME : C_ALLY));
   }
@@ -159,7 +173,7 @@ function drawPlayer(ctx, p, isMe) {
 
 function drawEnemy(ctx, e) {
   const key = ENEMY_IMG[e.name] || "echo_rat";
-  if (!drawSprite(ctx, key, e.x, e.y)) {
+  if (!drawSprite(ctx, key, e.x, e.y, 1, e.facing)) {
     drawChar(ctx, e.x, e.y, enemyGlyph(e.name), C_ENEMY);
   }
   drawBar(ctx, e.x, e.y, e.hp / e.max_hp, C_ENEMY);

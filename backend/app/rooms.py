@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import random
 import string
 from dataclasses import dataclass, field
@@ -36,11 +37,10 @@ class RoomSession:
     state: Optional[RoomState] = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
-    # ---- Co-op 同期用（P4 で使用） ----
+    # ---- 個別ターン進行の同期用 ----
     connections: dict[str, WebSocket] = field(default_factory=dict)
-    pending_actions: dict[str, Action] = field(default_factory=dict)
     rng: random.Random = field(default_factory=random.Random)
-    last_advance: float = 0.0  # ターン進行時刻（タイムアウト判定用）
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def is_full(self) -> bool:
         return len(self.members) >= C.MAX_PLAYERS_PER_ROOM
@@ -106,7 +106,6 @@ def leave_room(code: str, sub: str) -> Optional[RoomSession]:
         session.members.remove(sub)
         session.names.pop(sub, None)
         session.connections.pop(sub, None)
-        session.pending_actions.pop(sub, None)
     # ホスト退出時は残存者へ移譲、いなければ解散
     if not session.members:
         _ROOMS.pop(session.code, None)

@@ -9,9 +9,17 @@ import pytest
 
 from app import rooms as room_mgr
 from app.db import SessionLocal, init_db
-from app.game.turn import Action, resolve_turn
+from app.game.turn import Action, resolve_player_action
+
+
+def resolve_turn(state, actions, rng):
+    """テスト用互換ラッパ: 各プレイヤーの行動を順に個別解決（同時ターンを近似）。"""
+    for sub, action in actions.items():
+        resolve_player_action(state, sub, action, rng)
 from app.services import (character_summary, character_to_player,
-                          get_or_create_character, persist_player)
+                          discard_item, enhance_item, equip_item,
+                          get_or_create_character, inventory_view,
+                          item_to_owned_data, persist_player, unequip_item)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -148,3 +156,189 @@ def test_failed_room_persists_penalty(db):
     summary = character_summary(db, "sub-g3")
     assert summary["gold"] == 50
     assert summary["deepest_floor"] == state.floor
+
+
+# ---------------- 所持品・装備・強化 ----------------
+import random as _random
+from app.models import OwnedItem
+from app.game.items import generate_item
+
+
+def _add_item(db, char, slot="weapon", rarity="rare", seed=1):
+    it = generate_item(_random.Random(seed), floor=1, slot=slot, forced_rarity=rarity)
+    owned = OwnedItem(character_id=char.id, equipped_slot=None,
+                      **item_to_owned_data(it))
+    db.add(owned)
+    db.commit()
+    db.refresh(owned)
+    return owned
+
+
+def test_inventory_view_structure(db):
+    char = get_or_create_character(db, "sub-iv1", "Tester")
+    _add_item(db, char, slot="weapon", rarity="rare", seed=11)
+    view = inventory_view(db, "sub-iv1")
+    assert view is not None
+    assert set(view["equipped"].keys()) == {"weapon", "armor", "accessory"}
+    assert view["equipped"]["weapon"] is None
+    assert len(view["items"]) == 1
+    assert view["gold"] == 0
+    assert "atk" in view["stats"]
+
+
+def test_equip_then_unequip(db):
+    char = get_or_create_character(db, "sub-iv2", "Tester")
+    owned = _add_item(db, char, slot="armor", rarity="epic", seed=12)
+    assert equip_item(db, "sub-iv2", owned.id) is not None
+    view = inventory_view(db, "sub-iv2")
+    assert view["equipped"]["armor"] is not None
+    assert view["equipped"]["armor"]["id"] == owned.id
+    # 同スロット未装備アイテム一覧から消える
+    assert all(it["id"] != owned.id for it in view["items"])
+    # 解除
+    assert unequip_item(db, "sub-iv2", owned.id) is not None
+    view = inventory_view(db, "sub-iv2")
+    assert view["equipped"]["armor"] is None
+    assert any(it["id"] == owned.id for it in view["items"])
+
+
+def test_equip_same_slot_swaps(db):
+    char = get_or_create_character(db, "sub-iv3", "Tester")
+    a = _add_item(db, char, slot="weapon", rarity="common", seed=21)
+    b = _add_item(db, char, slot="weapon", rarity="rare", seed=22)
+    equip_item(db, "sub-iv3", a.id)
+    # b を装備すると a はインベントリへ戻る
+    equip_item(db, "sub-iv3", b.id)
+    view = inventory_view(db, "sub-iv3")
+    assert view["equipped"]["weapon"]["id"] == b.id
+    assert any(it["id"] == a.id for it in view["items"])
+
+
+def test_discard_blocked_when_equipped(db):
+    char = get_or_create_character(db, "sub-iv4", "Tester")
+    owned = _add_item(db, char, slot="accessory", rarity="rare", seed=31)
+    equip_item(db, "sub-iv4", owned.id)
+    # 装備中は破棄不可
+    res = discard_item(db, "sub-iv4", owned.id)
+    assert res["ok"] is False and res["reason"] == "equipped"
+    # 解除すれば破棄可
+    unequip_item(db, "sub-iv4", owned.id)
+    res = discard_item(db, "sub-iv4", owned.id)
+    assert res["ok"] is True
+    view = inventory_view(db, "sub-iv4")
+    assert view["items"] == []
+
+
+def test_enhance_consumes_gold_and_updates(db):
+    char = get_or_create_character(db, "sub-iv5", "Tester")
+    char.gold = 1_000_000
+    db.commit()
+    owned = _add_item(db, char, slot="weapon", rarity="epic", seed=41)
+    gold_before = char.gold
+    r = enhance_item(db, "sub-iv5", owned.id, _random.Random(0))
+    assert r["ok"] is True
+    assert r["after"] in (0, 1)
+    # gold 減少・enhance 反映
+    char2 = get_or_create_character(db, "sub-iv5", "Tester")
+    assert char2.gold == gold_before - r["cost"]
+    # DB 上の enhance も更新されている
+    db.refresh(owned)
+    assert owned.enhance == r["after"]
+
+
+def test_enhance_blocked_when_maxed(db):
+    from app.game import constants as GC
+    char = get_or_create_character(db, "sub-iv6", "Tester")
+    char.gold = 1_000_000
+    db.commit()
+    owned = _add_item(db, char, slot="weapon", rarity="common", seed=51)
+    owned.enhance = GC.enhance_max("common")
+    db.commit()
+    r = enhance_item(db, "sub-iv6", owned.id, _random.Random(0))
+    assert r["ok"] is False and r["reason"] == "max"
+    # gold は消費されない
+    char2 = get_or_create_character(db, "sub-iv6", "Tester")
+    assert char2.gold == 1_000_000
+
+
+def test_enhance_blocked_when_no_gold(db):
+    char = get_or_create_character(db, "sub-iv7", "Tester")
+    char.gold = 0
+    db.commit()
+    owned = _add_item(db, char, slot="weapon", rarity="legendary", seed=61)
+    r = enhance_item(db, "sub-iv7", owned.id, _random.Random(0))
+    assert r["ok"] is False and r["reason"] == "no_gold"
+
+
+# ---------------- ダンジョン内（WS）所持品操作 ----------------
+from app.ws import _do_discard, _do_enhance, _do_unequip
+
+
+def _room_with_player(db, sub, name):
+    s = room_mgr.create_room(sub, name)
+    room_mgr.start_dungeon(s, db)
+    return s
+
+
+def test_ws_unequip_moves_to_picked(db):
+    s = _room_with_player(db, "sub-ws1", "Tester")
+    p = s.state.players["sub-ws1"]
+    w = generate_item(_random.Random(1), floor=1, slot="weapon", forced_rarity="rare")
+    p.weapon = w
+    _do_unequip(s, "sub-ws1", "weapon")
+    assert p.weapon is None
+    assert w in p.picked
+
+
+def test_ws_enhance_picked_consumes_gold(db):
+    s = _room_with_player(db, "sub-ws2", "Tester")
+    p = s.state.players["sub-ws2"]
+    p.gold = 1_000_000
+    it = generate_item(_random.Random(2), floor=1, slot="armor", forced_rarity="epic")
+    p.picked.append(it)
+    r = _do_enhance(s, "sub-ws2", {"what": "picked", "index": 0})
+    assert r["ok"] is True
+    assert r["after"] in (0, 1)
+    assert p.gold < 1_000_000
+
+
+def test_ws_enhance_equipped(db):
+    s = _room_with_player(db, "sub-ws3", "Tester")
+    p = s.state.players["sub-ws3"]
+    p.gold = 1_000_000
+    w = generate_item(_random.Random(3), floor=1, slot="weapon", forced_rarity="rare")
+    p.weapon = w
+    r = _do_enhance(s, "sub-ws3", {"what": "weapon"})
+    assert r["ok"] is True
+    assert w.enhance == r["after"]
+
+
+def test_ws_enhance_no_gold(db):
+    s = _room_with_player(db, "sub-ws4", "Tester")
+    p = s.state.players["sub-ws4"]
+    p.gold = 0
+    it = generate_item(_random.Random(4), floor=1, slot="weapon", forced_rarity="legendary")
+    p.picked.append(it)
+    r = _do_enhance(s, "sub-ws4", {"what": "picked", "index": 0})
+    assert r["ok"] is False and r["reason"] == "no_gold"
+
+
+def test_ws_discard_removes_from_picked(db):
+    s = _room_with_player(db, "sub-ws5", "Tester")
+    p = s.state.players["sub-ws5"]
+    it = generate_item(_random.Random(5), floor=1, slot="accessory")
+    p.picked.append(it)
+    _do_discard(s, "sub-ws5", 0)
+    assert p.picked == []
+
+
+def test_ws_downed_player_cannot_operate(db):
+    s = _room_with_player(db, "sub-ws6", "Tester")
+    p = s.state.players["sub-ws6"]
+    p.downed = True
+    it = generate_item(_random.Random(6), floor=1, slot="accessory")
+    p.picked.append(it)
+    # downed 中は操作無効（何も起きない）
+    before = list(p.picked)
+    _do_discard(s, "sub-ws6", 0)
+    assert p.picked == before

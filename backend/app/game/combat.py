@@ -8,6 +8,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
+from . import constants as C
 from .entities import Enemy, Player, Stats
 
 CRIT_CHANCE = 0.12
@@ -22,6 +23,7 @@ class AttackResult:
     crit: bool
     killed: bool
     lifesteal: int = 0  # 攻撃者が回復した量
+    backstab: bool = False  # 背後攻撃か
 
 
 def _clamp(x: float, lo: float, hi: float) -> float:
@@ -66,9 +68,17 @@ def attack(rng: random.Random, attacker_stats: Stats, attacker_specials: list[st
                         lifesteal=lifesteal)
 
 
+def _is_backstab(attacker, defender) -> bool:
+    """attacker が defender の背後（facing の逆方向の隣接セル）にいれば真。"""
+    dfx, dfy = C.DIRECTIONS.get(getattr(defender, "facing", "down"), (0, 0))
+    dx, dy = attacker.x - defender.x, attacker.y - defender.y
+    return (dx, dy) == (-dfx, -dfy)
+
+
 def apply_attack(rng: random.Random, attacker, defender) -> AttackResult:
     """attack() を計算し、実際に HP に反映した上で結果を返す。
 
+    背後攻撃の場合: 命中確定 + クリティカル率アップ + ダメージ倍。
     attacker がプレイヤーの場合は lifesteal 回復も適用する。
     attacker/defender は .stats(Stats), .hp を持つこと。
     """
@@ -77,6 +87,24 @@ def apply_attack(rng: random.Random, attacker, defender) -> AttackResult:
         for it in (attacker.weapon, attacker.armor, attacker.accessory):
             if it:
                 specials.extend(it.specials)
+
+    if _is_backstab(attacker, defender):
+        # 背後攻撃: 命中確定・クリティカル率大幅アップ・ダメージ倍
+        crit = rng.random() < (CRIT_CHANCE + C.BACKSTAB_CRIT_BONUS)
+        damage = compute_damage(rng, attacker.stats.atk, defender.stats.df, crit)
+        damage = -(-damage * 3 // 2)  # x1.5（切り上げ）
+        killed = damage >= defender.hp
+        lifesteal = 0
+        if "lifesteal" in specials and not killed:
+            lifesteal = max(1, int(damage * LIFESTEAL_RATE))
+        defender.hp -= damage
+        if defender.hp < 0:
+            defender.hp = 0
+        if isinstance(attacker, Player) and lifesteal and not attacker.downed:
+            attacker.hp = min(attacker.effective_stats().max_hp, attacker.hp + lifesteal)
+        return AttackResult(hit=True, damage=damage, crit=crit, killed=killed,
+                            lifesteal=lifesteal, backstab=True)
+
     res = attack(rng, attacker.stats, specials, defender)
     if res.hit:
         defender.hp -= res.damage

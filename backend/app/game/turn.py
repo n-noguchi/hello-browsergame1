@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from . import constants as C
-from .combat import apply_attack
+from .combat import apply_attack, compute_damage, roll_crit, roll_hit
 from .entities import Enemy, Player, make_enemy, pick_enemy_template
 from .items import generate_item
 from .state import FloorItem, RoomState
@@ -79,46 +79,86 @@ def _free_floor(state: RoomState, rng: random.Random,
     return cands[:count]
 
 
-# ---- ターン解決 ----
-def resolve_turn(state: RoomState, actions: dict[str, Action],
-                 rng: random.Random) -> None:
-    """1ターンを進行する（state を直接更新）。"""
+# ---- ターン解決（個別進行） ----
+def resolve_player_action(state: RoomState, sub: str, action: Action,
+                          rng: random.Random) -> None:
+    """単一プレイヤーの行動を即時解決し、関連する敵を行動させる。
+
+    他プレイヤーの入力は待たない（個別ターン進行）。敵は「このプレイヤーに
+    隣接している（交戦中）」または「このプレイヤーが最寄り担当」のものだけ動く。
+    """
     if state.status != "playing":
+        return
+    p = state.players.get(sub)
+    if p is None or p.downed:
         return
 
     state.turn += 1
+    _apply_player_action(state, p, action, rng)
+    if state.status != "playing":
+        return
 
-    # プレイヤー行動: SPD 降順
-    players = sorted(state.alive_players(),
-                     key=lambda p: -p.effective_stats().spd)
-    for p in players:
-        act = actions.get(p.sub)
-        if act is None or p.downed:
-            continue
-        _apply_player_action(state, p, act, rng)
-        if state.status != "playing":
-            return
+    _enemies_turn_for_player(state, p, rng)
 
-    # 敵行動: SPD 降順
-    enemies = sorted([e for e in state.enemies if e.hp > 0],
-                     key=lambda e: -e.stats.spd)
-    for e in enemies:
-        if e.hp <= 0:
-            continue
-        if state.all_downed():
-            break
-        _enemy_act(state, e, rng)
-
-    # 敗北判定
     if state.all_downed():
         state.status = "failed"
         state.add_log("全員が戦闘不能になった…街へ強制帰還する。", "fail")
+
+
+def _enemies_turn_for_player(state: RoomState, p: Player,
+                             rng: random.Random) -> None:
+    """プレイヤー p の行動後に、p に関連する敵を SPD 順に行動させる。"""
+    enemies = sorted([e for e in state.enemies if e.hp > 0],
+                     key=lambda e: -e.stats.spd)
+    for enemy in enemies:
+        if state.all_downed():
+            break
+        if not _should_enemy_act(state, enemy, p):
+            continue
+        _update_enemy_alert(state, enemy)
+        _enemy_act(state, enemy, rng)
+
+
+def _should_enemy_act(state: RoomState, enemy: Enemy, p: Player) -> bool:
+    """敵がこのプレイヤーのターンで動くべきか。
+
+    - 誰かに隣接（交戦中）＝ 隣接プレイヤーのターンでのみ動く
+    - 誰にも隣接しない ＝ 最寄りプレイヤーのターンでのみ動く
+    """
+    adjacents = [m for m in state.alive_players() if _adjacent(enemy, m)]
+    if adjacents:
+        return p in adjacents
+    nearest = _nearest_player(state, enemy)
+    return nearest is not None and nearest.sub == p.sub
+
+
+def _adjacent(a, b) -> bool:
+    return abs(a.x - b.x) + abs(a.y - b.y) == 1
+
+
+def _nearest_player(state: RoomState, enemy: Enemy):
+    alive = state.alive_players()
+    if not alive:
+        return None
+    return min(alive, key=lambda m: (abs(m.x - enemy.x) + abs(m.y - enemy.y), m.sub))
+
+
+def _update_enemy_alert(state: RoomState, enemy: Enemy) -> None:
+    """敵の前方視野に生存プレイヤーがいれば alerted。背後・側面は気づかない。"""
+    cells = _enemy_fov_cells(enemy)
+    for m in state.alive_players():
+        if (m.x, m.y) in cells:
+            enemy.alerted = True
+            return
 
 
 def _apply_player_action(state: RoomState, p: Player, act: Action,
                          rng: random.Random) -> None:
     t = act.type
     if t == "wait":
+        return
+    if t == "ranged":
+        _do_ranged(state, p, rng)
         return
     if t == "use_potion":
         if p.potions > 0 and p.hp < p.effective_stats().max_hp:
@@ -144,10 +184,19 @@ def _apply_player_action(state: RoomState, p: Player, act: Action,
             state.add_log(f"{p.name}は宝箱を開け {item.display_name} を得た。", "good")
             state.dungeon.set_tile(p.x, p.y, int(C.Tile.FLOOR))
         return
-    if t == "move":
+    if t in ("move", "attack"):
         if not act.direction:
             return
         dx, dy = C.DIRECTIONS.get(act.direction, (0, 0))
+        _face_delta(p, dx, dy)
+        # 移動先に敵がいれば攻撃（bump attack）。attack アクションは常に攻撃を試みる。
+        if t == "attack" or state.enemy_at(p.x + dx, p.y + dy) is not None:
+            if _do_melee(state, p, dx, dy, rng):
+                return
+            if t == "attack":
+                state.add_log(f"{p.name}は攻撃したが、敵はいなかった。", "info")
+                return
+        # 移動
         nx, ny = p.x + dx, p.y + dy
         if not state.dungeon.is_walkable(nx, ny):
             return
@@ -155,27 +204,86 @@ def _apply_player_action(state: RoomState, p: Player, act: Action,
             return
         p.x, p.y = nx, ny
         return
-    if t == "attack":
-        if not act.direction:
-            return
-        dx, dy = C.DIRECTIONS.get(act.direction, (0, 0))
-        tx, ty = p.x + dx, p.y + dy
-        enemy = state.enemy_at(tx, ty)
-        if enemy is None:
-            state.add_log(f"{p.name}は攻撃したが、敵はいなかった。", "info")
-            return
-        res = apply_attack(rng, p, enemy)
-        if not res.hit:
-            state.add_log(f"{p.name}の攻撃は外れた！", "bad")
-            return
-        label = "（クリティカル！）" if res.crit else ""
-        state.add_log(
-            f"{p.name}は {enemy.name} に {res.damage} ダメージ{label}", "attack")
-        if res.lifesteal:
-            state.add_log(f"{p.name}は {res.lifesteal} 吸血回復した。", "good")
-        if enemy.hp <= 0:
-            _on_enemy_killed(state, p, enemy, rng)
+
+
+def _do_melee(state: RoomState, p: Player, dx: int, dy: int,
+              rng: random.Random) -> bool:
+    """指定方向への近接攻撃。敵がいれば攻撃して True、いなければ False。"""
+    tx, ty = p.x + dx, p.y + dy
+    enemy = state.enemy_at(tx, ty)
+    if enemy is None:
+        return False
+    res = apply_attack(rng, p, enemy)
+    if not res.hit:
+        state.add_log(f"{p.name}の攻撃は外れた！", "bad")
+        return True
+    tags = []
+    if res.backstab:
+        tags.append("背後！")
+    if res.crit:
+        tags.append("クリティカル！")
+    label = f"（{' '.join(tags)}）" if tags else ""
+    state.add_log(f"{p.name}は {enemy.name} に {res.damage} ダメージ{label}", "attack")
+    if res.lifesteal:
+        state.add_log(f"{p.name}は {res.lifesteal} 吸血回復した。", "good")
+    if enemy.hp <= 0:
+        _on_enemy_killed(state, p, enemy, rng)
+    return True
+
+
+def _is_bow(p: Player) -> bool:
+    """プレイヤーが弓（遠距離武器）を装備しているか。"""
+    return p.weapon is not None and getattr(p.weapon.base, "ranged", False)
+
+
+def _do_ranged(state: RoomState, p: Player, rng: random.Random) -> None:
+    """向いている方向（facing）に攻撃。
+
+    弓装備時: 矢を直線で飛ばし、最初に命中した敵に距離減衰ダメージ。
+    弓非装備時: facing 方向の隣接敵に近接攻撃。
+    """
+    dx, dy = C.DIRECTIONS.get(p.facing, (0, 0))
+    if dx == 0 and dy == 0:
         return
+    if not _is_bow(p):
+        _do_melee(state, p, dx, dy, rng)
+        return
+    # 矢の飛翔: facing 方向に直線走査
+    for dist in range(1, C.RANGED_RANGE + 1):
+        tx, ty = p.x + dx * dist, p.y + dy * dist
+        if not state.dungeon.in_bounds(tx, ty):
+            break
+        if state.dungeon.tile(tx, ty) == int(C.Tile.WALL):
+            break  # 壁で遮断
+        enemy = state.enemy_at(tx, ty)
+        if enemy is not None:
+            mult = max(C.RANGED_MIN_MULT, 1 - (dist - 1) * C.RANGED_FALLOFF)
+            _do_ranged_hit(state, p, enemy, mult, dist, rng)
+            return
+    state.add_log(f"{p.name}は矢を放ったが、誰にも当たらなかった。", "info")
+
+
+def _do_ranged_hit(state: RoomState, p: Player, enemy: Enemy, mult: float,
+                   dist: int, rng: random.Random) -> None:
+    """矢の命中処理。距離減衰倍率を適用。背後ボーナスは対象外。"""
+    stats = p.effective_stats()
+    if not roll_hit(rng, stats.acc, enemy.stats.eva):
+        state.add_log(f"{p.name}の矢は {enemy.name} に当たらなかった。", "bad")
+        return
+    crit = roll_crit(rng)
+    base = compute_damage(rng, stats.atk, enemy.stats.df, crit)
+    dmg = max(1, int(base * mult))
+    enemy.hp -= dmg
+    if enemy.hp < 0:
+        enemy.hp = 0
+    fall = int(round((1 - mult) * 100))
+    label = "（クリティカル！）" if crit else ""
+    suffix = f"（距離減衰 -{fall}%）" if fall > 0 else ""
+    state.add_log(
+        f"{p.name}の矢が {enemy.name} に命中（{dist}マス） {dmg} ダメージ{label}{suffix}",
+        "attack")
+    if enemy.hp <= 0:
+        _on_enemy_killed(state, p, enemy, rng)
 
 
 def _on_enemy_killed(state: RoomState, killer: Player, enemy: Enemy,
@@ -198,8 +306,53 @@ def _on_enemy_killed(state: RoomState, killer: Player, enemy: Enemy,
         state.add_log(f"{enemy.name} は {item.display_name} を落とした。", "drop")
 
 
+def _enemy_fov_cells(enemy: Enemy) -> set:
+    """敵の前方視野セル集合（facing 方向の幅3×長さRのストリップ）。"""
+    fx, fy = C.DIRECTIONS.get(enemy.facing, (0, 0))
+    perpx, perpy = -fy, fx  # facing に垂直
+    cells: set = set()
+    for d in range(1, C.ENEMY_FOV_RADIUS + 1):
+        for w in range(-C.ENEMY_FOV_HALF_WIDTH, C.ENEMY_FOV_HALF_WIDTH + 1):
+            cells.add((enemy.x + fx * d + perpx * w,
+                       enemy.y + fy * d + perpy * w))
+    return cells
+
+
+_DELTA_TO_DIR = {(0, -1): "up", (0, 1): "down", (-1, 0): "left", (1, 0): "right"}
+
+
+def _face_delta(entity, dx: int, dy: int) -> None:
+    """移動/攻撃の差分で向きを更新する（0,0 の場合は維持）。"""
+    d = _DELTA_TO_DIR.get((dx, dy))
+    if d:
+        entity.facing = d
+
+
+def _enemy_wander(state: RoomState, enemy: Enemy, rng: random.Random) -> None:
+    """視界に入っていない敵はランダムにうろつく（攻撃はしない）。
+
+    上下左右いずれか、またはその場（待機）を等確率で選ぶ。
+    移動先が歩行不可・他エンティティと重なる場合は動かない。
+    """
+    directions = [(0, -1), (0, 1), (-1, 0), (1, 0), (0, 0)]
+    dx, dy = rng.choice(directions)
+    if dx == 0 and dy == 0:
+        return
+    _face_delta(enemy, dx, dy)
+    nx, ny = enemy.x + dx, enemy.y + dy
+    if not state.dungeon.is_walkable(nx, ny):
+        return
+    if state.enemy_at(nx, ny) or state.player_at(nx, ny):
+        return
+    enemy.x, enemy.y = nx, ny
+
+
 # ---- 敵AI ----
 def _enemy_act(state: RoomState, enemy: Enemy, rng: random.Random) -> None:
+    # プレイヤーの視界に入っていない敵はランダムにうろつく（攻撃なし）
+    if not enemy.alerted:
+        _enemy_wander(state, enemy, rng)
+        return
     targets = state.alive_players()
     if not targets:
         return
@@ -209,6 +362,7 @@ def _enemy_act(state: RoomState, enemy: Enemy, rng: random.Random) -> None:
 
     # 隣接なら攻撃
     if dist == 1:
+        _face_delta(enemy, target.x - enemy.x, target.y - enemy.y)
         res = apply_attack(rng, enemy, target)
         if res.hit:
             state.add_log(f"{enemy.name}の攻撃！ {target.name}は {res.damage} ダメージ", "enemy")
@@ -233,6 +387,7 @@ def _enemy_act(state: RoomState, enemy: Enemy, rng: random.Random) -> None:
     step = _bfs_next_step(state, blocked, (enemy.x, enemy.y),
                           (target.x, target.y))
     if step is not None:
+        _face_delta(enemy, step[0], step[1])
         nx, ny = enemy.x + step[0], enemy.y + step[1]
         # 念のため再チェック
         if state.dungeon.is_walkable(nx, ny) and not state.enemy_at(nx, ny) \

@@ -37,7 +37,7 @@ async function api(path, method = "GET", body = null) {
 
 // ---------- 画面遷移 ----------
 function showScreen(name) {
-  for (const s of ["loading", "login", "lobby", "room", "game"]) {
+  for (const s of ["loading", "login", "lobby", "inventory", "room", "game"]) {
     $(`screen-${s}`).classList.toggle("hidden", s !== name);
   }
 }
@@ -69,6 +69,62 @@ async function loadLobby() {
   state.character = await api("/api/character");
   ui.updateCharPanel(state.character);
   await refreshRooms();
+}
+
+// ---------- 所持品・装備・強化（響刻） ----------
+$("btn-inventory").addEventListener("click", showInventory);
+$("inv-back").addEventListener("click", async () => {
+  showScreen("lobby");
+  await loadLobby();
+});
+
+async function showInventory() {
+  showScreen("inventory");
+  await refreshInventory();
+}
+
+async function refreshInventory() {
+  try {
+    const data = await api("/api/inventory");
+    ui.updateInventory(data, {
+      onEquip: (id) => invAction("equip", id),
+      onUnequip: (id) => invAction("unequip", id),
+      onEnhance: (id) => invAction("enhance", id),
+      onDiscard: (id) => invAction("discard", id),
+    });
+  } catch {
+    ui.toast("所持品の取得に失敗しました");
+    showScreen("lobby");
+  }
+}
+
+async function invAction(kind, id) {
+  try {
+    if (kind === "discard" && !confirm("この遺物を捨てますか？ 元に戻せません。")) return;
+    if (kind === "enhance") {
+      const r = await api(`/api/inventory/${id}/enhance`, "POST");
+      if (!r.ok) {
+        ui.toast(r.reason === "no_gold" ? "響片が足りません" :
+                 r.reason === "max" ? "これ以上強化できません" : "強化できません");
+        return;
+      }
+      if (r.success) {
+        ui.toast(`響刻成功！ +${r.before} → +${r.after}（−${r.cost} 響片）`, 2800);
+      } else {
+        ui.toast(`響刻失敗… +${r.before} → +${r.after}（−${r.cost} 響片）`, 2800);
+      }
+    } else if (kind === "equip") {
+      await api(`/api/inventory/${id}/equip`, "POST");
+    } else if (kind === "unequip") {
+      await api(`/api/inventory/${id}/unequip`, "POST");
+    } else if (kind === "discard") {
+      await api(`/api/inventory/${id}`, "DELETE");
+      ui.toast("遺物を捨てました");
+    }
+    await refreshInventory();
+  } catch {
+    ui.toast("操作に失敗しました");
+  }
 }
 
 async function refreshRooms() {
@@ -167,6 +223,22 @@ function send(msg) {
   }
 }
 
+// ダンジョン中所持品操作のハンドラ（WS 送信）
+const invHandlers = {
+  onEquip: (i) => send({ type: "equip", index: i }),
+  onUnequip: (slot) => send({ type: "unequip", slot }),
+  onEnhance: ({ what, index }) => {
+    const msg = { type: "enhance", what };
+    if (index !== undefined) msg.index = index;
+    send(msg);
+  },
+  onDiscard: (i) => {
+    if (confirm("この遺物を捨てますか？ 元に戻せません。")) {
+      send({ type: "discard", index: i });
+    }
+  },
+};
+
 function handleWS(msg) {
   switch (msg.type) {
     case "state": onGameState(msg.state); break;
@@ -179,6 +251,7 @@ function handleWS(msg) {
       break;
     case "info": ui.toast(msg.text, 1800); break;
     case "error": ui.toast(msg.message, 3000); break;
+    case "enhance_result": onEnhanceResult(msg.result); break;
     case "finished": onFinished(msg); break;
   }
 }
@@ -189,9 +262,24 @@ function onGameState(game) {
   drawGame(ctx, game);
   ui.updateGameHead(game);
   ui.updatePlayersPanel(game);
-  ui.updateEquipPanel(game);
-  ui.updateInvPanel(game, (i) => send({ type: "equip", index: i }));
+  ui.updateEquipPanel(game, invHandlers);
+  ui.updateInvPanel(game, invHandlers);
   ui.updateLog(game);
+}
+
+function onEnhanceResult(r) {
+  if (!r || !r.ok) {
+    const reason = r && r.reason;
+    ui.toast(reason === "no_gold" ? "響片が足りません"
+      : reason === "max" ? "これ以上強化できません"
+      : "強化できません", 2500);
+    return;
+  }
+  if (r.success) {
+    ui.toast(`響刻成功！ +${r.before} → +${r.after}（−${r.cost}響片）`, 2800);
+  } else {
+    ui.toast(`響刻失敗… +${r.before} → +${r.after}（−${r.cost}響片）`, 2800);
+  }
 }
 
 function onFinished(msg) {
@@ -204,9 +292,9 @@ attachInput({
   onAction: (action) => send({ type: "action", action }),
   onEquip: (i) => send({ type: "equip", index: i }),
   onPotion: () => send({ type: "action", action: { type: "use_potion" } }),
+  onRanged: () => send({ type: "action", action: { type: "ranged" } }),
   onPickup: () => send({ type: "action", action: { type: "pickup" } }),
   onDescend: () => send({ type: "descend" }),
-  onMode: (m) => ui.toast(m ? "⚔ 攻撃モード" : "→ 移動モード", 900),
 });
 
 // ---------- 起動 ----------

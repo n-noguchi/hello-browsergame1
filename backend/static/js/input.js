@@ -1,14 +1,8 @@
 // キーボード入力 -> 行動
+// 方向キーは常に move を送る。移動先に敵がいればサーバー側で攻撃に変換（bump attack）。
 
-// handlers: { onAction, onEquip, onPotion, onPickup, onDescend, onMode }
+// handlers: { onAction, onEquip, onPotion, onPickup, onDescend }
 export function attachInput(handlers) {
-  let attackMode = false;
-
-  const setMode = (m) => {
-    attackMode = m;
-    handlers.onMode?.(m);
-  };
-
   window.addEventListener("keydown", (e) => {
     // フォーカスが input/textarea の時は無視
     const tag = (e.target.tagName || "").toLowerCase();
@@ -24,15 +18,11 @@ export function attachInput(handlers) {
 
     if (dir) {
       e.preventDefault();
-      const type = (e.shiftKey || attackMode) ? "attack" : "move";
-      handlers.onAction?.({ type, direction: dir });
+      // 敵がいればサーバーが攻撃へ変換する。常に move を送る。
+      handlers.onAction?.({ type: "move", direction: dir });
       return;
     }
-    if (key === "f") {
-      e.preventDefault();
-      setMode(!attackMode);
-      return;
-    }
+    if (key === " " || key === "space") { e.preventDefault(); handlers.onRanged?.(); return; }
     if (key === "q") { e.preventDefault(); handlers.onPotion?.(); return; }
     if (key === "e") { e.preventDefault(); handlers.onPickup?.(); return; }
     if (key === "r") { e.preventDefault(); handlers.onDescend?.(); return; }
@@ -42,6 +32,4 @@ export function attachInput(handlers) {
       return;
     }
   });
-
-  return { setAttackMode: setMode, isAttackMode: () => attackMode };
 }

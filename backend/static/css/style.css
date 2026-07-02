@@ -176,3 +176,28 @@ main#app { padding: 20px; max-width: 1200px; margin: 0 auto; }
   background: var(--panel2); border: 1px solid var(--border);
   padding: 10px 18px; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.5);
 }
+
+/* 所持品画面 */
+.inv-grid { display: grid; grid-template-columns: 320px 1fr; gap: 18px; }
+@media (max-width: 760px) { .inv-grid { grid-template-columns: 1fr; } }
+.panel2 { background: var(--panel2); border-radius: 6px; padding: 10px; }
+.row.between { justify-content: space-between; }
+
+.inv-slot {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px; background: var(--panel2); border-radius: 6px; margin-bottom: 8px;
+  border-left: 3px solid var(--muted);
+}
+.inv-slot.empty { opacity: .5; }
+.inv-slot .meta { font-size: 12px; color: var(--muted); }
+
+.inv-item {
+  background: var(--panel2); border-radius: 8px; padding: 10px; margin-bottom: 8px;
+  border-left: 3px solid var(--rarity-common);
+}
+.inv-item .top { display: flex; justify-content: space-between; align-items: center; }
+.inv-item .sub { font-size: 12px; color: var(--muted); margin: 6px 0; }
+.inv-item .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.inv-item .acts .btn { padding: 4px 10px; font-size: 12px; }
+.enh-up { color: var(--good); }
+.enh-down { color: var(--bad); }

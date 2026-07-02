@@ -38,6 +38,7 @@
         <div class="card">
           <h2>潜り手</h2>
           <div id="char-panel"></div>
+          <button id="btn-inventory" class="btn" style="margin-top:10px;width:100%">所持品（響刻）</button>
         </div>
         <div class="card">
           <h2>遠征を始める</h2>
@@ -48,6 +49,29 @@
           </div>
           <h3>公開中の部屋</h3>
           <ul id="room-list" class="room-list"><li>なし</li></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 所持品（響刻） -->
+    <section id="screen-inventory" class="screen hidden">
+      <div class="card">
+        <div class="row between">
+          <h2>所持品・響刻</h2>
+          <button id="inv-back" class="btn small">ロビーへ戻る</button>
+        </div>
+        <div class="inv-grid">
+          <div>
+            <h3>装備</h3>
+            <div id="inv-equipped"></div>
+            <h3>実効ステータス</h3>
+            <div id="inv-stats" class="panel2"></div>
+            <div class="stat-row" style="margin-top:10px"><span>所持響片</span><b id="inv-gold"></b></div>
+          </div>
+          <div>
+            <h3>インベントリ</h3>
+            <div id="inv-list"></div>
+          </div>
         </div>
       </div>
     </section>
@@ -84,9 +108,8 @@
           <div class="panel help">
             <b>操作</b>
             <ul>
-              <li>移動: 矢印 / WASD</li>
-              <li>攻撃: Shift+方向 or A/D+W/S（攻撃モード）</li>
-              <li>F: 攻撃/移動 切替</li>
+              <li>移動/攻撃: 矢印 / WASD（敵がいる方向へ押すと攻撃）</li>
+              <li>Space: 向いた方向に攻撃（弓なら矢が飛ぶ）</li>
               <li>Q: 回復薬</li>
               <li>E: 足元を拾う</li>
               <li>1〜9: 所持品を装備</li>

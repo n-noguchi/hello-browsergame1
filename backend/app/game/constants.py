@@ -48,8 +48,16 @@ DIRECTION_KEYS = list(DIRECTIONS.keys())
 # プレイヤー視界半径（マンハッタン距離ではなくチビビウス実装は重いので半径ベース）
 VISION_RADIUS = 5
 
-# ターン入力タイムアウト（秒）。クライアント表示用の目安。
-TURN_TIMEOUT = 20.0
+# ---- 向き・背後 ----
+BACKSTAB_MULT = 1.5        # 背後攻撃のダメージ倍率
+BACKSTAB_CRIT_BONUS = 0.48 # 背後攻撃時のクリティカル率上乗せ（通常12% → 背後60%）
+ENEMY_FOV_RADIUS = 5       # 敵の前方視野の長さ
+ENEMY_FOV_HALF_WIDTH = 1   # 敵の前方視野の左右幅（±これ → 幅3セル）
+
+# ---- 遠距離攻撃（弓） ----
+RANGED_RANGE = 6           # 矢の最大射程（マス）
+RANGED_FALLOFF = 0.10      # 1マス毎の威力減衰率
+RANGED_MIN_MULT = 0.30     # 減衰下限（最低でも30%の威力）
 
 # Co-op ルームの定員
 MAX_PLAYERS_PER_ROOM = 4
@@ -83,3 +91,31 @@ def level_from_xp(xp: int) -> int:
     while xp >= xp_for_level(level + 1):
         level += 1
     return level
+
+
+# ============================================================================
+# 強化（響刻）システム
+# ============================================================================
+ENHANCE_RATE = 0.08            # 強化値1毎の性能倍率（+8%/+1）
+ENHANCE_BASE_COST = 50         # 強化コスト基準値（響片）
+ENHANCE_MIN_RATE = 15          # 最低成功率（%）
+
+# レアリティ毎の強化上限
+ENHANCE_MAX = {"common": 3, "rare": 5, "epic": 7, "legendary": 10}
+# レアリティ毎のコスト係数
+ENHANCE_COST_FACTOR = {"common": 1, "rare": 2, "epic": 4, "legendary": 7}
+
+
+def enhance_max(rarity: str) -> int:
+    return ENHANCE_MAX.get(rarity, 0)
+
+
+def enhance_cost(rarity: str, current_enhance: int) -> int:
+    """強化1回の響片コスト。"""
+    return ENHANCE_BASE_COST * (current_enhance + 1) * ENHANCE_COST_FACTOR.get(rarity, 1)
+
+
+def enhance_success_rate(current_enhance: int) -> int:
+    """成功率（%）。強化値が進むほど下がる。"""
+    return max(ENHANCE_MIN_RATE, 100 - current_enhance * 12)
+

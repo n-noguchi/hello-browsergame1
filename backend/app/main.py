@@ -18,7 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .auth import init_oauth
 from .config import settings
 from .db import init_db
-from .routers import auth, character, rooms
+from .routers import auth, character, inventory, rooms
 
 STATIC_DIR = os.getenv("STATIC_DIR", "static")
 
@@ -47,6 +47,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(auth.router)
 app.include_router(character.router)
 app.include_router(rooms.router)
+app.include_router(inventory.router)
 
 # WebSocket ルータ（Co-op 同期）
 from .ws import router as ws_router  # noqa: E402

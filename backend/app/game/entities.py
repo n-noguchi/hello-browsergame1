@@ -58,6 +58,7 @@ class Player:
     gold: int = 0
     downed: bool = False  # 戦闘不能
     potions: int = 3  # 回復薬（消耗品）
+    facing: str = "down"  # 向き (up/down/left/right)
     # 装備
     weapon: Optional[Item] = None
     armor: Optional[Item] = None
@@ -134,6 +135,7 @@ class Player:
             "gold": self.gold,
             "downed": self.downed,
             "potions": self.potions,
+            "facing": self.facing,
             "stats": {
                 "max_hp": s.max_hp, "atk": s.atk, "df": s.df,
                 "spd": s.spd, "acc": s.acc, "eva": s.eva,
@@ -160,6 +162,8 @@ class Enemy:
     xp_reward: int
     gold_reward: int
     drop_rate: float = 0.15
+    alerted: bool = False  # プレイヤーの視界に入り察知状態になったか
+    facing: str = "down"  # 向き (up/down/left/right)
 
     @property
     def max_hp(self) -> int:
@@ -175,6 +179,8 @@ class Enemy:
             "max_hp": self.stats.max_hp,
             "atk": self.stats.atk,
             "df": self.stats.df,
+            "alerted": self.alerted,
+            "facing": self.facing,
         }
 
 

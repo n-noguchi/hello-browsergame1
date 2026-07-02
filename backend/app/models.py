@@ -63,6 +63,8 @@ class OwnedItem(Base):
     rarity = Column(String, nullable=False)
     # 装備スロット（None / weapon / armor / accessory）
     equipped_slot = Column(String, nullable=True)
+    # 強化値（響刻）
+    enhance = Column(Integer, default=0, nullable=False)
     # アフィックス情報は JSON 文字列で保存
     affixes_json = Column(Text, default="[]", nullable=False)
     affix_values_json = Column(Text, default="{}", nullable=False)

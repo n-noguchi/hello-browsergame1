@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .game import constants as C
 from .game.entities import Player
-from .game.items import AffixDef, Item, get_base
+from .game.items import AffixDef, Item, get_base, try_enhance
 from .models import Character, OwnedItem, User
 
 
@@ -20,13 +20,15 @@ def owned_to_item(owned: OwnedItem) -> Item:
     affix_values = json.loads(owned.affix_values_json or "{}")
     specials = json.loads(owned.specials_json or "[]")
     return Item(base=base, rarity=owned.rarity, affixes=affixes,
-                affix_values=affix_values, specials=specials)
+                affix_values=affix_values, specials=specials,
+                enhance=owned.enhance or 0)
 
 
 def item_to_owned_data(item: Item) -> dict:
     return {
         "base_id": item.base.id,
         "rarity": item.rarity,
+        "enhance": item.enhance,
         "affixes_json": json.dumps(
             [{"name": a.name, "stat": a.stat, "min": a.min, "max": a.max,
               "special": a.special} for a in item.affixes], ensure_ascii=False),
@@ -152,3 +154,102 @@ def character_summary(db: Session, sub: str) -> Optional[dict]:
         },
         "picked": [it.to_dict() for it in p.picked],
     }
+
+
+# ============================================================================
+# 所持品・装備・強化 操作（ロビー/街）
+# ============================================================================
+def _get_owned(db: Session, sub: str, item_id: int) -> Optional[OwnedItem]:
+    """ユーザーが所有する OwnedItem を取得（他人のものは不可）。"""
+    char = get_character(db, sub)
+    if char is None:
+        return None
+    return db.query(OwnedItem).filter(
+        OwnedItem.id == item_id, OwnedItem.character_id == char.id
+    ).first()
+
+
+def inventory_view(db: Session, sub: str) -> Optional[dict]:
+    """所持品画面用: 装備中 + 未装備一覧 + ゴールド + 実効ステータス。"""
+    char = get_character(db, sub)
+    if char is None:
+        return None
+    p = character_to_player(char)
+    s = p.effective_stats()
+    equipped = {"weapon": None, "armor": None, "accessory": None}
+    items = []
+    for owned in char.items:
+        it = owned_to_item(owned)
+        d = it.to_dict()
+        d["id"] = owned.id
+        d["equipped_slot"] = owned.equipped_slot
+        if owned.equipped_slot in equipped:
+            equipped[owned.equipped_slot] = d
+        else:
+            items.append(d)
+    return {
+        "name": char.name,
+        "level": char.level,
+        "gold": char.gold,
+        "stats": {
+            "max_hp": s.max_hp, "atk": s.atk, "df": s.df,
+            "spd": s.spd, "acc": s.acc, "eva": s.eva,
+        },
+        "equipped": equipped,
+        "items": items,
+    }
+
+
+def equip_item(db: Session, sub: str, item_id: int) -> Optional[OwnedItem]:
+    """指定遺物を装備。同スロットの旧装備はインベントリへ戻す。"""
+    owned = _get_owned(db, sub, item_id)
+    if owned is None:
+        return None
+    slot = get_base(owned.base_id).slot
+    char = get_character(db, sub)
+    for o in char.items:
+        if o.equipped_slot == slot and o.id != owned.id:
+            o.equipped_slot = None
+    owned.equipped_slot = slot
+    db.commit()
+    return owned
+
+
+def unequip_item(db: Session, sub: str, item_id: int) -> Optional[OwnedItem]:
+    """装備解除。"""
+    owned = _get_owned(db, sub, item_id)
+    if owned is None or not owned.equipped_slot:
+        return None
+    owned.equipped_slot = None
+    db.commit()
+    return owned
+
+
+def enhance_item(db: Session, sub: str, item_id: int, rng) -> dict:
+    """強化（響刻）実行。結果に ok/success/前後値/コスト/成功率/アイテム/残響片を含む。"""
+    owned = _get_owned(db, sub, item_id)
+    if owned is None:
+        return {"ok": False, "reason": "not_found"}
+    char = get_character(db, sub)
+    item = owned_to_item(owned)
+    result = try_enhance(rng, item, char.gold)
+    if not result.get("ok"):
+        return result
+    char.gold -= result["cost"]
+    owned.enhance = item.enhance
+    db.commit()
+    result["item"] = item.to_dict()
+    result["gold"] = char.gold
+    return result
+
+
+def discard_item(db: Session, sub: str, item_id: int) -> Optional[dict]:
+    """未装備の遺物を破棄。装備中は不可。"""
+    owned = _get_owned(db, sub, item_id)
+    if owned is None:
+        return None
+    if owned.equipped_slot:
+        return {"ok": False, "reason": "equipped"}
+    db.delete(owned)
+    db.commit()
+    return {"ok": True}

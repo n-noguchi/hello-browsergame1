@@ -37,6 +37,8 @@ class RoomState:
     turn: int = 0
     status: str = "playing"  # playing / cleared / failed
     log: list[dict] = field(default_factory=list)
+    # 各プレイヤーの踏破済みセル（一度でも視界に入ったマス）。sub -> set[(x,y)]
+    explored: dict = field(default_factory=dict)
     # 全プレイヤーが下降点に到達し次階層へ移動中か
     pending_descend: bool = False
 
@@ -78,16 +80,21 @@ class RoomState:
             return self._empty_view()
 
         visible = compute_fov(self.dungeon, viewer.x, viewer.y)
+        # 一度でも視界に入ったセルは踏破済みとして記憶する
+        explored = self.explored.setdefault(viewer_sub, set())
+        explored.update(visible)
 
-        # タイルは可視範囲のみ
+        # タイル値: 視界内=鮮明(0-3) / 踏破済みで視界外=薄い(+10) / 未踏破=-1
         tiles = []
         for y in range(self.dungeon.height):
             row = []
             for x in range(self.dungeon.width):
                 if (x, y) in visible:
                     row.append(self.dungeon.tile(x, y))
+                elif (x, y) in explored:
+                    row.append(self.dungeon.tile(x, y) + 10)  # 薄く表示
                 else:
-                    row.append(-1)  # 未探索/不可視
+                    row.append(-1)  # 未踏破
             tiles.append(row)
 
         # 敵・アイテムは可視範囲のみ。プレイヤー（味方）は全員表示。

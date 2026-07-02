@@ -22,7 +22,8 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from . import rooms as room_mgr
 from .db import SessionLocal
 from .game import constants as C
-from .game.turn import Action, resolve_turn
+from .game.items import try_enhance
+from .game.turn import Action, resolve_player_action
 from .services import persist_player
 
 router = APIRouter()
@@ -73,10 +74,24 @@ async def _handle_message(session: room_mgr.RoomSession, sub: str, msg: dict) ->
     mtype = msg.get("type")
     if mtype == "action":
         action = Action.from_dict(msg.get("action") or {})
-        session.pending_actions[sub] = action
-        await _maybe_advance(session)
+        async with session.lock:
+            resolve_player_action(session.state, sub, action, session.rng)
+            if session.state and session.state.status == "failed":
+                await _on_failed(session)
+        await _broadcast_state(session)
     elif mtype == "equip":
         _do_equip(session, sub, int(msg.get("index", -1)))
+        await _broadcast_state(session)
+    elif mtype == "unequip":
+        _do_unequip(session, sub, msg.get("slot"))
+        await _broadcast_state(session)
+    elif mtype == "enhance":
+        result = _do_enhance(session, sub, msg)
+        await _safe_send(session.connections.get(sub),
+                         {"type": "enhance_result", "result": result})
+        await _broadcast_state(session)
+    elif mtype == "discard":
+        _do_discard(session, sub, int(msg.get("index", -1)))
         await _broadcast_state(session)
     elif mtype == "descend":
         await _do_descend(session, sub)
@@ -93,8 +108,67 @@ def _do_equip(session: room_mgr.RoomSession, sub: str, index: int) -> None:
         return
     if 0 <= index < len(p.picked):
         item = p.picked.pop(index)
-        old = p.equip(item)
+        p.equip(item)
         state.add_log(f"{p.name}は {item.display_name} を装備した。", "good")
+
+
+def _do_unequip(session: room_mgr.RoomSession, sub: str, slot) -> None:
+    state = session.state
+    if state is None or slot not in ("weapon", "armor", "accessory"):
+        return
+    p = state.players.get(sub)
+    if p is None or p.downed:
+        return
+    item = getattr(p, slot, None)
+    if item is None:
+        return
+    setattr(p, slot, None)
+    p.picked.append(item)
+    # 装備解除で max_hp が下がる場合を反映
+    p.hp = min(p.hp, p.effective_stats().max_hp)
+    state.add_log(f"{p.name}は {item.display_name} の装備を解除した。", "info")
+
+
+def _do_enhance(session: room_mgr.RoomSession, sub: str, msg: dict) -> dict:
+    """ダンジョン中の響刻。picked または装備中を強化し、Player.gold を消費する。"""
+    state = session.state
+    if state is None:
+        return {"ok": False, "reason": "no_game"}
+    p = state.players.get(sub)
+    if p is None or p.downed:
+        return {"ok": False, "reason": "no_player"}
+
+    what = msg.get("what")
+    item = None
+    if what == "picked":
+        idx = int(msg.get("index", -1))
+        if 0 <= idx < len(p.picked):
+            item = p.picked[idx]
+    elif what in ("weapon", "armor", "accessory"):
+        item = getattr(p, what, None)
+    if item is None:
+        return {"ok": False, "reason": "not_found"}
+
+    result = try_enhance(session.rng, item, p.gold)
+    if result.get("ok"):
+        p.gold -= result["cost"]
+        outcome = "成功" if result["success"] else "失敗"
+        state.add_log(
+            f"{p.name}は {item.display_name} を響刻した（{outcome}: +{result['before']}→+{result['after']}）",
+            "good" if result["success"] else "bad")
+    return result
+
+
+def _do_discard(session: room_mgr.RoomSession, sub: str, index: int) -> None:
+    state = session.state
+    if state is None:
+        return
+    p = state.players.get(sub)
+    if p is None or p.downed:
+        return
+    if 0 <= index < len(p.picked):
+        item = p.picked.pop(index)
+        state.add_log(f"{p.name}は {item.display_name} を捨てた。", "info")
 
 
 async def _do_descend(session: room_mgr.RoomSession, sub: str) -> None:
@@ -116,39 +190,6 @@ async def _do_descend(session: room_mgr.RoomSession, sub: str) -> None:
     new_state = room_mgr.descend_floor(session)
     if new_state is not None:
         await _broadcast_state(session)
-
-
-async def _maybe_advance(session: room_mgr.RoomSession) -> None:
-    state = session.state
-    if state is None or state.status != "playing":
-        return
-    alive = state.alive_players()
-    if not alive:
-        return
-    pending = session.pending_actions
-    # 全員の行動が揃った、またはタイムアウトで進行
-    all_ready = all(p.sub in pending for p in alive)
-    timed_out = (time.time() - session.last_advance) > C.TURN_TIMEOUT
-    if all_ready or timed_out:
-        await _advance(session)
-
-
-async def _advance(session: room_mgr.RoomSession) -> None:
-    state = session.state
-    if state is None:
-        return
-    pending = session.pending_actions
-    actions = {p.sub: pending.get(p.sub, Action(type="wait"))
-               for p in state.alive_players()}
-    pending.clear()
-    session.last_advance = time.time()
-
-    # resolve_turn は純粋な同期関数。グリッドが小さいため非同期コンテキストでも軽量。
-    resolve_turn(state, actions, session.rng)
-
-    if state.status == "failed":
-        await _on_failed(session)
-    await _broadcast_state(session)
 
 
 async def _on_failed(session: room_mgr.RoomSession) -> None:
